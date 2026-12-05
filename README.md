@@ -1,18 +1,17 @@
-# ArchiSI
+Question 1 : VehiculeResponseDTO contient l'id et le statut, alors que VehiculeRequestDTO ne les contient pas. Pourquoi ?
 
-## TP Vehicule — Réponses aux questions
+Les deux DTO ne jouent pas le même rôle. VehiculeRequestDTO décrit ce que le client a le droit d'envoyer pour créer un véhicule. L'id n'en fait pas partie, car c'est la base de données qui l'attribue (GenerationType.IDENTITY). Le statut non plus, car c'est le serveur qui décide de l'état initial : le mapper le force à DISPONIBLE. Si ces deux champs étaient acceptés en entrée, un client pourrait choisir lui-même un identifiant ou créer un véhicule directement « en maintenance », ce qui n'a pas de sens.
 
-### Question 1 : `VehiculeResponseDTO` contient l'`id` et le `statut`, alors que `VehiculeRequestDTO` ne les contient pas. Pourquoi ?
+VehiculeResponseDTO, lui, décrit ce que le serveur renvoie. Le client a besoin de l'id pour retrouver, modifier ou supprimer le véhicule ensuite, et du statut pour savoir s'il peut être loué. Ces champs ont donc leur place dans la réponse, mais pas dans la requête.
 
-Parce que `VehiculeRequestDTO` représente uniquement les données que l'utilisateur a le droit de saisir lors de la création d'un véhicule. L'`id` est généré automatiquement par la base de données (`GenerationType.IDENTITY`), et le `statut` initial est imposé côté serveur (fixé à `DISPONIBLE` dans `VehiculeMapper`), donc le client ne doit pas pouvoir les envoyer ou les falsifier dans sa requête.  
-À l'inverse, `VehiculeResponseDTO` sert à renvoyer le résultat au client après la création ou la consultation : il faut donc lui retourner l'`id` généré (utile pour les appels suivants) ainsi que le `statut` du véhicule.
+Question 2 : Pourquoi la conversion toDto doit-elle s'exécuter dans la méthode @Transactional du service et pas dans le contrôleur ?
 
-### Question 2 : Pourquoi la conversion `toDto` doit-elle s'exécuter dans la méthode `@Transactional` du service et pas dans le contrôleur ?
+Pour construire le DTO, toDto lit l'agence du véhicule (pour agenceNom) et sa liste d'équipements (pour les libellés). Ces associations sont chargées en mode LAZY : Hibernate ne va les chercher en base qu'au moment où on y accède, et seulement si la session est encore ouverte. Or cette session n'existe que pendant l'exécution de la méthode @Transactional du service.
 
-Parce que la session Hibernate / le contexte de persistance est ouvert pendant l'exécution de la méthode `@Transactional` du service. Lorsque `toDto` accède aux relations du véhicule (`vehicule.getAgence().getNom()` et `vehicule.getEquipements()`), ces associations (notamment en chargement `LAZY`) peuvent encore être chargées par Hibernate sans erreur.  
-Si la conversion était faite dans le contrôleur, la transaction et la session Hibernate seraient déjà fermées, ce qui pourrait déclencher une `LazyInitializationException`. De plus, faire le mapping dans le service respecte l'architecture en couches en évitant de faire remonter des entités JPA jusqu'au contrôleur.
+Si la conversion avait lieu dans le contrôleur, la transaction serait déjà terminée et l'accès à agence ou equipements provoquerait une LazyInitializationException. Faire la conversion dans le service règle ce problème et respecte aussi le découpage en couches : le service manipule les entités, et le contrôleur ne reçoit que des DTO prêts à être renvoyés en JSON.
 
-### Question 3 : Pourquoi place-t-on les contraintes de validation sur le DTO de requête plutôt que sur l'entité `Vehicule` ?
+Question 3 : Pourquoi place-t-on les contraintes de validation sur le DTO de requête plutôt que sur l'entité Vehicule ?
 
-On place les annotations de validation sur `VehiculeRequestDTO` pour contrôler les données dès la couche contrôleur (grâce à `@Valid`) avant même d'entrer dans la logique métier ou d'interagir avec la base de données.  
-De plus, le DTO de requête et l'entité n'ont pas exactement la même structure ni les mêmes besoins : par exemple, `VehiculeRequestDTO` contient `agenceId` (`Long`) au lieu de l'objet `Agence`, et ne contient ni `id` ni `statut`. Séparer la validation sur le DTO permet aussi d'avoir des règles différentes selon le cas d'utilisation (création, modification, etc.) tout en gardant l'entité `Vehicule` uniquement pour la persistance JPA.
+Le DTO de requête est la porte d'entrée de l'API : c'est l'objet qui reçoit les données brutes envoyées par le client. En y plaçant les contraintes et en ajoutant @Valid dans le contrôleur, les données invalides sont rejetées tout de suite, avec une réponse 400 claire, avant d'arriver dans le service ou en base.
+
+L'entité ne convient pas à ce rôle, parce qu'elle ne correspond pas à ce que le client envoie. Elle contient des champs qu'il ne saisit pas (id, statut, les réservations, les maintenances) et un objet Agence là où la requête ne transmet qu'un agenceId. Les règles de saisie peuvent aussi varier selon l'opération (création ou modification), alors que l'entité est unique et sert d'abord à la persistance. Valider sur le DTO permet donc d'adapter les règles à chaque cas d'usage sans alourdir le modèle JPA.
